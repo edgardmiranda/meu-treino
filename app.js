@@ -1,7 +1,7 @@
 /* Meu treino: app de academia que funciona offline.
    Dados guardados no próprio aparelho (IndexedDB). */
 {
-const APP_VERSION = '2026.12.12-1821';
+const APP_VERSION = '2026.12.18-1508';
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pad = n => String(n).padStart(2, '0');
@@ -16,7 +16,7 @@ const uid = () => Math.random().toString(36).slice(2, 9);
 const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const slug = s => norm(s).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50);
 const DIAS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
-const GRUPOS = ['Peito', 'Costas', 'Ombros', 'Trapézio', 'Bíceps', 'Tríceps', 'Antebraço', 'Quadríceps', 'Posteriores de coxa', 'Glúteos', 'Adutores', 'Abdutores', 'Panturrilha', 'Abdômen', 'Lombar', 'Mobilidade'];
+const GRUPOS = ['Peito', 'Costas', 'Ombros', 'Trapézio', 'Bíceps', 'Tríceps', 'Antebraço', 'Quadríceps', 'Posteriores de coxa', 'Glúteos', 'Adutores', 'Abdutores', 'Panturrilha', 'Abdômen', 'Lombar', 'Cardio', 'Mobilidade'];
 const PAL = [['#d62828', '#fff', 'light-dark(#c1121f,#ff7a7a)'], ['#1d5fd1', '#fff', 'light-dark(#1d5fd1,#86adff)'], ['#f0b000', '#141414', 'light-dark(#8a6400,#ffcc33)'], ['#1f8a4c', '#fff', 'light-dark(#17733f,#57d394)'], ['#7b3fe4', '#fff', 'light-dark(#6a2fd0,#b99cff)'], ['#e8590c', '#fff', 'light-dark(#c2410c,#ffa066)']];
 const PREVIEW = (() => { try { return window.top !== window.self; } catch (e) { return true; } })();
 const ICON = {
@@ -90,7 +90,7 @@ function fichaInicial() {
 }
 
 /* ---------------- estado ---------------- */
-const S = { tab: 'treino', fid: null, tk: null, tkSet: false, date: hoje(), ses: {}, bike: {}, fichas: {}, custom: {}, meta: {}, ready: false, ev: null, met: 'max', bk: { tipo: 'Ergométrica', int: 'Moderada' }, edit: null, open: null, libQ: '', libG: '', libEq: '', libN: 40, warn: '' };
+const S = { tab: 'treino', fid: null, tk: null, tkSet: false, date: hoje(), ses: {}, bike: {}, fichas: {}, custom: {}, meta: {}, ready: false, ev: null, met: 'max', at: { k: 'bike_erg', int: 'Moderada' }, kdOpen: false, edit: null, open: null, libQ: '', libG: '', libEq: '', libN: 40, warn: '' };
 let LIB = [], LIBM = {};
 const exOf = id => LIBM[id] || S.custom[id] || null;
 const exName = (id, it) => (it && it.nome) || (exOf(id) ? exOf(id).n : 'Exercício');
@@ -112,10 +112,11 @@ function hist(exId, before) {
 }
 const lastFor = exId => { const h = hist(exId, S.date); return h[h.length - 1] || null; };
 const regOf = (it, exId) => it.reg || (exOf(exId) && exOf(exId).reg) || 'kg';
-const repL = (it, reg) => it.rl || (reg === 'seg' ? it.min + '–' + it.max + ' s' : it.min === it.max ? String(it.min) : it.min + '–' + it.max);
+const repL = (it, reg) => it.rl || ((it.min === it.max ? String(it.min) : it.min + '–' + it.max) + (reg === 'seg' ? ' s' : reg === 'min' ? ' min' : ''));
 function summary(reg, sets) {
   const ok = sets.filter(x => x && x.ok);
   if (reg === 'seg') return ok.map(x => x.s + ' s').join(' · ');
+  if (reg === 'min') return ok.map(x => fmtN(x.m) + ' min').join(' · ');
   if (reg === 'rep') return ok.map(x => x.r).join(' · ') + ' rep';
   const kgs = [...new Set(ok.map(x => x.kg || 0))];
   if (kgs.length === 1) return fmtN(kgs[0]) + ' kg × ' + ok.map(x => x.r).join(' · ');
@@ -142,13 +143,124 @@ async function flush() { const ids = [...pend]; pend.clear(); try { await DB.put
 let persistAsked = false;
 function askPersist() { if (persistAsked) return; persistAsked = true; try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {} }
 
+/* ---------------- calorias ---------------- */
+// Gasto energético pelo 2024 Adult Compendium of Physical Activities (Herrmann et al., 2024).
+// 1 MET = 3,5 mL de O2/kg/min e 1 L de O2 ≈ 5 kcal  →  kcal/min = MET × 3,5 × peso ÷ 1000 × 5 = MET × peso × 0,0175
+const KCAL_MIN = (met, kg) => met * kg * 0.0175;
+const perfil = () => S.meta.perfil || {};
+const medidas = () => (S.meta.medidas || []).slice().sort((a, b) => a.date < b.date ? -1 : 1);
+function medidaEm(date) { const M = medidas(); if (!M.length) return null; let m = M[0]; for (const x of M) if (x.date <= date) m = x; return m; }
+function idade(date) { const p = perfil(); if (!p.nasc) return null; const a = parse(p.nasc), d = parse(date); let y = d.getFullYear() - a.getFullYear(); if (d.getMonth() < a.getMonth() || (d.getMonth() === a.getMonth() && d.getDate() < a.getDate())) y--; return y; }
+// Metabolismo de repouso (kcal/dia): Cunningham (1980) com % de gordura; senão Mifflin-St Jeor (1990); senão 1 kcal/kg/h.
+function rmrEm(date) {
+  date = date || hoje(); const m = medidaEm(date); if (!m || !m.kg) return null;
+  const p = perfil(), kg = m.kg; let bf = m.bf;
+  if (bf == null) { const M = medidas().filter(x => x.bf != null && x.date <= date); if (M.length) bf = M[M.length - 1].bf; }
+  if (bf != null && bf > 2 && bf < 70) { const mm = kg * (1 - bf / 100); return { kg, day: 500 + 22 * mm, eq: 'equação de Cunningham (massa magra ' + fmtN(mm) + ' kg)' }; }
+  const id = idade(date);
+  if (p.alt && id != null && p.sexo) return { kg, day: 10 * kg + 6.25 * p.alt - 5 * id + (p.sexo === 'F' ? -161 : 5), eq: 'equação de Mifflin-St Jeor' };
+  return { kg, day: kg * 24, eq: '1 kcal por kg por hora (faltam altura, idade ou sexo)' };
+}
+const VIG = { '02054': [6.0, '02050'], '02052': [6.0, '02050'] };
+function metOf(exId, esf) {
+  const E = exOf(exId) || {}; let met = E.met, cod = E.cod;
+  if (met == null) { if (E.reg === 'min') { met = 5.0; cod = '02035'; } else if (E.eq === 'Peso corporal') { met = 3.8; cod = '02022'; } else { met = 3.5; cod = '02054'; } }
+  if (esf === 'vig' && VIG[cod]) [met, cod] = VIG[cod];
+  return { met, cod };
+}
+function kcalDe(met, min, r) { const g = KCAL_MIN(met, r.kg) * min, rest = r.day / 1440 * min; return { gross: g, net: Math.max(0, g - rest) }; }
+function itemMap(s) { const f = S.fichas[s.ficha], T = f && f.treinos.find(t => t.k === s.treino), m = {}; if (T) T.itens.forEach(it => m[it.u] = it); return m; }
+// Tempo de cada exercício: pelos horários em que as séries foram marcadas; se não der, pela ficha (≈40 s por série + descanso).
+function sesTempo(s) {
+  const items = itemMap(s), sets = [], cardio = {}; let cmin = 0;
+  for (const u in s.ex || {}) {
+    const en = s.ex[u], it = items[u] || {}, reg = it.reg || (exOf(en.x) || {}).reg || 'kg';
+    (en.sets || []).forEach(x => {
+      if (!x || !x.ok) return;
+      if (reg === 'min') { const m = x.m || 0; cardio[en.x] = (cardio[en.x] || 0) + m; cmin += m; return; }
+      sets.push({ x: en.x, at: x.at || 0, w: reg === 'seg' ? (x.s || 40) : 40, d: it.d ?? 60 });
+    });
+  }
+  sets.sort((a, b) => a.at - b.at);
+  let plan = 0; sets.forEach((q, i) => { q.p = q.w + (i ? sets[i - 1].d : 0); plan += q.p; });
+  let okT = sets.length > 1 && sets.every(q => q.at), tt = 0;
+  if (okT) { sets.forEach((q, i) => { q.t = i ? Math.min(Math.max(0, (q.at - sets[i - 1].at) / 1000), sets[i - 1].d + q.w + 180) : q.w; tt += q.t; }); if (tt < plan * 0.5) okT = false; }
+  const k = okT ? 't' : 'p'; let forca = sets.reduce((a, q) => a + q[k], 0) / 60, f = 1;
+  if (s.dur && forca > 0) { f = Math.max(1, s.dur - cmin) / forca; forca = Math.max(1, s.dur - cmin); }
+  const by = Object.assign({}, cardio); sets.forEach(q => { by[q.x] = (by[q.x] || 0) + q[k] / 60 * f; });
+  return { by, min: forca + cmin, how: s.dur ? 'informada por você' : okT ? 'pelos horários das séries' : sets.length ? 'estimada pela ficha' : 'dos minutos de cardio' };
+}
+function sesKcal(s) {
+  const r = rmrEm(s.date); if (!r) return null; const T = sesTempo(s); let gross = 0, net = 0; const by = {};
+  for (const x in T.by) { const { met } = metOf(x, s.esf), k = kcalDe(met, T.by[x], r); by[x] = Object.assign({ min: T.by[x], met }, k); gross += k.gross; net += k.net; }
+  return { gross, net, min: T.min, how: T.how, by, r };
+}
+function kcalCard() {
+  const el = $('#kcal'); if (!el) return; const cur = getCur();
+  if (!rmrEm(cur.date)) { el.innerHTML = `<h2>Calorias</h2><p class="msg" style="margin-top:0">Registre seu peso (e, se quiser, altura, idade, sexo e % de gordura) para ver quanto cada treino gasta.</p><div class="acts"><button type="button" class="sb pri" data-act="medida">Registrar peso</button><button type="button" class="sb" data-act="perfil">Meus dados</button></div>`; return; }
+  const k = sesKcal(cur), has = k && k.min > 0;
+  const rows = has ? Object.entries(k.by).sort((a, b) => b[1].net - a[1].net).map(([x, v]) => `<tr><td>${esc(exName(x))}</td><td>${Math.round(v.min)}</td><td>${fmtN(v.met)}</td><td>${Math.round(v.net)}</td></tr>`).join('') : '';
+  const auto = has ? Math.round(sesTempo(Object.assign({}, cur, { dur: 0 })).min) : '';
+  el.innerHTML = `<h2>Calorias deste treino</h2>` +
+    (has ? `<p style="margin:0"><span class="big">${Math.round(k.net)}</span> <b>kcal ativas</b></p><p class="msg" style="margin-top:4px">≈ ${Math.round(k.gross)} kcal no total em ${Math.round(k.min)} min (duração ${k.how})</p>` : '<p class="msg" style="margin-top:0">Marque as séries e o gasto aparece aqui.</p>') +
+    `<div class="fld" style="margin-top:12px"><label>Esforço nas séries de musculação</label><div class="pill" role="group" aria-label="Esforço"><button type="button" data-act="esf" data-v="" aria-pressed="${cur.esf !== 'vig'}">Moderado</button><button type="button" data-act="esf" data-v="vig" aria-pressed="${cur.esf === 'vig'}">Vigoroso (perto da falha)</button></div></div>
+     <div class="fld" style="margin-top:12px"><label for="durin">Duração total (min), se quiser corrigir</label><input id="durin" inputmode="numeric" value="${cur.dur || ''}" placeholder="${auto || '—'}" autocomplete="off"></div>` +
+    (has ? `<details class="dir" id="kd" style="background:var(--bg)"${S.kdOpen ? ' open' : ''}><summary>Por exercício</summary><div class="scroll"><table><thead><tr><th>Exercício</th><th>min</th><th>MET</th><th>kcal</th></tr></thead><tbody>${rows}</tbody></table></div></details>` : '') +
+    `<div class="acts"><button type="button" class="sb" data-act="kcalinfo">Como o cálculo é feito</button></div>`;
+}
+function perfilForm() {
+  const p = perfil();
+  openModal(sheetHead('Calorias', 'Meus dados') + `<form id="pform" class="grid2" style="margin-top:8px">
+   <div class="fld"><label for="p-sexo">Sexo</label><select id="p-sexo"><option value="">—</option><option value="M"${p.sexo === 'M' ? ' selected' : ''}>Masculino</option><option value="F"${p.sexo === 'F' ? ' selected' : ''}>Feminino</option></select></div>
+   <div class="fld"><label for="p-alt">Altura (cm)</label><input id="p-alt" inputmode="numeric" value="${p.alt || ''}" placeholder="175" autocomplete="off"></div>
+   <div class="fld full"><label for="p-nasc">Data de nascimento</label><input type="date" id="p-nasc" value="${esc(p.nasc || '')}"></div>
+   <p class="msg full" style="margin:0">Esses dados ficam só no seu celular. Servem para estimar o metabolismo de repouso quando não há % de gordura registrada.</p>
+   <button class="go full" type="submit">Salvar</button></form>`);
+}
+function medidaForm() {
+  const l = medidas().slice(-1)[0] || {};
+  openModal(sheetHead('Calorias', 'Registrar medida') + `<form id="mform" class="grid2" style="margin-top:8px">
+   <div class="fld full"><label for="m-date">Data</label><input type="date" id="m-date" value="${hoje()}"></div>
+   <div class="fld"><label for="m-kg">Peso (kg)</label><input id="m-kg" inputmode="decimal" placeholder="${l.kg ? fmtN(l.kg) : '80'}" autocomplete="off"></div>
+   <div class="fld"><label for="m-bf">Gordura (%)</label><input id="m-bf" inputmode="decimal" placeholder="opcional" autocomplete="off"></div>
+   <p class="msg full" style="margin:0">Para comparar melhor, pese-se sempre do mesmo jeito: de manhã, depois de ir ao banheiro e antes de comer. A % de gordura pode vir da bioimpedância ou da avaliação física.</p>
+   <button class="go full" type="submit">Salvar medida</button><p class="msg full" id="mmsg" role="status"></p></form>`);
+}
+function saveMedida() {
+  const kg = num($('#m-kg').value), bf = num($('#m-bf').value), d = $('#m-date').value || hoje(), msg = $('#mmsg');
+  if (!kg || kg < 25 || kg > 350) { msg.textContent = 'Informe o peso em kg.'; return; }
+  if (bf != null && (bf < 3 || bf > 70)) { msg.textContent = 'A % de gordura parece fora do esperado (3 a 70).'; return; }
+  const M = medidas().filter(m => m.date !== d), m = { date: d, kg }; if (bf != null) m.bf = bf; M.push(m); M.sort((a, b) => a.date < b.date ? -1 : 1);
+  metaSet('medidas', M); askPersist(); closeModal(); renderAll();
+}
+function savePerfil() { const a = num($('#p-alt').value); metaSet('perfil', { sexo: $('#p-sexo').value, alt: a && a > 100 && a < 250 ? Math.round(a) : null, nasc: $('#p-nasc').value }); closeModal(); renderAll(); }
+function kcalInfo() {
+  openModal(sheetHead('Calorias', 'Como o cálculo é feito') + `<div class="txt">
+   <p><b>MET</b> (equivalente metabólico) diz quantas vezes uma atividade gasta mais que o repouso. 1 MET equivale a 3,5 mL de oxigênio por kg por minuto, cerca de 1 kcal por kg por hora.</p>
+   <p>Cada exercício da biblioteca e cada atividade tem um MET do <b>Compêndio de Atividades Físicas de 2024</b>, que reúne medições de gasto energético publicadas em artigos. Alguns exemplos: musculação com 8 a 15 repetições, 3,5; agachamentos e levantamento terra, 5,0; musculação vigorosa, 6,0; exercícios com o peso do corpo, 3,8; abdominal e prancha, 2,8; alongamento, 2,3.</p>
+   <p><b>Gasto total</b> = MET × 3,5 × peso (kg) ÷ 1000 × 5 kcal por litro de oxigênio × minutos.</p>
+   <p><b>Calorias ativas</b> = gasto total − o que você gastaria em repouso no mesmo tempo. É a parte que soma para a perda de peso; os relógios esportivos usam o mesmo nome.</p>
+   <p><b>Metabolismo de repouso:</b> com % de gordura, equação de Cunningham (500 + 22 × massa magra em kg). Sem ela, equação de Mifflin-St Jeor (peso, altura, idade e sexo), a que mais acertou em adultos não atletas, com e sem obesidade, numa revisão sistemática.</p>
+   <p><b>Tempo da musculação:</b> vem dos horários em que você marcou cada série, com o descanso incluído, assim como nos estudos do Compêndio, que mediram a sessão inteira. Se as séries forem marcadas todas de uma vez, o app estima pela ficha: cerca de 40 s por série mais o descanso. Dá para corrigir a duração no fim do treino.</p>
+   <p><b>Atividades:</b> caminhada, corrida e bicicleta na rua usam a velocidade (distância ÷ tempo); ergométrica e remo usam a potência em watts, se você informar; as demais usam a intensidade escolhida.</p>
+   <p><b>Limites:</b> é uma estimativa. Os valores do Compêndio são médias de grupos, não uma medida do seu corpo, e podem errar para mais ou para menos. Use os números para comparar semanas, não como conta exata. Na perda de peso, a alimentação pesa mais que o gasto do exercício, e a musculação ajuda a manter a massa magra enquanto o peso cai.</p>
+   <ol class="refs">
+    <li>Herrmann SD et al. 2024 Adult Compendium of Physical Activities: a third update of the energy costs of human activities. Journal of Sport and Health Science, 2024;13(1):6–12.</li>
+    <li>Kozey S et al. Errors in MET estimates of physical activities using 3.5 ml·kg⁻¹·min⁻¹ as the baseline oxygen consumption. Journal of Physical Activity and Health, 2010;7(4):508–516.</li>
+    <li>Cunningham JJ. A reanalysis of the factors influencing basal metabolic rate in normal adults. American Journal of Clinical Nutrition, 1980;33(11):2372–2374.</li>
+    <li>Mifflin MD et al. A new predictive equation for resting energy expenditure in healthy individuals. American Journal of Clinical Nutrition, 1990;51(2):241–247.</li>
+    <li>Frankenfield D, Roth-Yousey L, Compher C. Comparison of predictive equations for resting metabolic rate in healthy nonobese and obese adults: a systematic review. Journal of the American Dietetic Association, 2005;105(5):775–789.</li>
+    <li>Cava E, Yeat NC, Mittendorfer B. Preserving healthy muscle during weight loss. Advances in Nutrition, 2017;8(3):511–519.</li>
+   </ol></div>`);
+}
+
 /* ---------------- tema da faixa ---------------- */
 function paint(p) { const r = document.body.style; r.setProperty('--acc', p[0]); r.setProperty('--on', p[1]); r.setProperty('--ai', p[2]); r.setProperty('--load', p[0]); }
 const bandTop = () => `<div class="top"><span>Meu treino</span><span class="r"><span class="st" id="st">${S.status || ''}</span><button type="button" class="icb" data-act="settings" aria-label="Ajustes e backup">${ICON.gear}</button></span></div>`;
 
 function renderAll() {
   document.querySelectorAll('nav.tabs button').forEach(b => b.setAttribute('aria-current', b.dataset.tab === S.tab ? 'page' : 'false'));
-  if (S.tab === 'treino') renderTreino(); else if (S.tab === 'fichas') renderFichas(); else if (S.tab === 'lib') renderLib(); else if (S.tab === 'bike') renderBike(); else renderEvo();
+  if (S.tab === 'treino') renderTreino(); else if (S.tab === 'fichas') renderFichas(); else if (S.tab === 'lib') renderLib(); else if (S.tab === 'bike') renderAtiv(); else renderEvo();
 }
 const warnHTML = () => (PREVIEW ? `<p class="note">Prévia dentro do Claude: os registros ficam só neste navegador. Para usar na academia, instale o app pelo link do GitHub Pages.</p>` : '') + (DB.mem ? `<p class="note">Este navegador não permitiu guardar dados. O que você anotar some ao fechar.</p>` : '') + backupNag();
 function backupNag() {
@@ -180,6 +292,7 @@ function renderTreino() {
   if (S.date !== hoje()) h += `<p class="note">Registrando no dia ${fmtD(S.date)} (${DIAS[d.getDay()].toLowerCase()}).</p>`;
   if (f.notas && f.notas.length) h += `<details class="dir"><summary>Diretrizes da ficha</summary><ul>${f.notas.map(n => `<li>${esc(n)}</li>`).join('')}</ul></details>`;
   h += T.itens.map((it, i) => card(it, i, cur)).join('') || `<div class="card"><p>Este treino ainda não tem exercícios. Adicione na aba Fichas.</p></div>`;
+  h += '<section class="card" id="kcal"></section>';
   $('#view').innerHTML = h;
   progress();
 }
@@ -187,7 +300,7 @@ function card(it, i, cur) {
   const en = cur.ex[it.u] || { x: it.ex, sets: [] }, x = en.x || it.ex, E = exOf(x) || {}, reg = regOf(it, x);
   const last = lastFor(x), up = upHint(it, reg, last), lastOk = last ? okSets({ sets: last.sets }) : [];
   const vars = [it.ex].concat(it.alt || []);
-  let h = `<article class="ex" data-u="${esc(it.u)}"><div class="exh"><span class="num">${i + 1}</span><div><div class="g">${esc(E.g || '')}${E.eq ? ' · ' + esc(E.eq) : ''}${it.bi ? ' · <b>bi-set</b>' : ''}</div><h3 class="nm">${esc(vars.length > 1 ? exName(x) : exName(x, it))}</h3><div class="meta">${it.s} séries × ${esc(repL(it, reg))} · ${it.d ? 'descanso ' + it.d + ' s' : 'sem descanso'}</div></div></div>`;
+  let h = `<article class="ex" data-u="${esc(it.u)}"><div class="exh"><span class="num">${i + 1}</span><div><div class="g">${esc(E.g || '')}${E.eq ? ' · ' + esc(E.eq) : ''}${it.bi ? ' · <b>bi-set</b>' : ''}</div><h3 class="nm">${esc(vars.length > 1 ? exName(x) : exName(x, it))}</h3><div class="meta">${reg === 'min' ? (it.s > 1 ? it.s + ' blocos × ' : '') + esc(repL(it, reg)) : it.s + ' séries × ' + esc(repL(it, reg))}${reg === 'min' && !it.d ? '' : ' · ' + (it.d ? 'descanso ' + it.d + ' s' : 'sem descanso')} · ${fmtN(metOf(x).met)} MET</div></div></div>`;
   if (vars.length > 1) h += `<div class="vr" role="group" aria-label="Variação">${vars.map(v => `<button type="button" data-act="var" data-x="${esc(v)}" aria-pressed="${v === x}">${esc(exName(v))}</button>`).join('')}</div>`;
   if (it.o) h += `<p class="obs">${esc(it.o)}</p>`;
   h += last ? `<p class="last"><span>Última vez (${fmtD(last.date)}):</span> ${esc(summary(reg, last.sets))}${up ? `<span class="up">${up}</span>` : ''}</p>` : `<p class="last"><span>Sem registro anterior deste exercício.</span></p>`;
@@ -199,6 +312,7 @@ function card(it, i, cur) {
     let fields;
     if (reg === 'kg') fields = inp('kg', 'kg', 'decimal', pv && pv.kg != null ? fmtN(pv.kg) : '–', pv ? pv.kg : null, 'Carga') + inp('r', 'rep', 'numeric', pv && pv.r != null ? pv.r : repL(it, reg), pv ? pv.r : null, 'Repetições');
     else if (reg === 'seg') fields = inp('s', 'seg', 'numeric', pv && pv.s != null ? pv.s : it.min + '–' + it.max, pv ? pv.s : null, 'Tempo');
+    else if (reg === 'min') fields = inp('m', 'min', 'decimal', pv && pv.m != null ? fmtN(pv.m) : it.min + '–' + it.max, pv ? pv.m : null, 'Minutos');
     else fields = inp('r', 'rep', 'numeric', pv && pv.r != null ? pv.r : it.min, pv && pv.r != null ? pv.r : it.min, 'Repetições');
     h += `<div class="set${reg === 'kg' ? '' : ' one'}${st.ok ? ' ok' : ''}" data-k="${k}"><span class="sn">${k + 1}</span>${fields}<button type="button" class="chk" data-act="ok" data-k="${k}" aria-label="Concluir série ${k + 1}">${ICON.check}</button></div>`;
   }
@@ -208,6 +322,8 @@ function progress() {
   const T = treino(); if (!T) return; const cur = getCur(); let tot = 0, done = 0;
   T.itens.forEach(it => { tot += it.s; const en = cur.ex[it.u]; if (en) en.sets.slice(0, it.s).forEach(x => { if (x && x.ok) done++; }); });
   const t = $('#pgt'), b = $('#pgb'); if (t) t.textContent = tot && done === tot ? 'Treino completo!' : done + ' de ' + tot + ' séries'; if (b) b.style.width = (tot ? 100 * done / tot : 0) + '%';
+  const k = sesKcal(cur); if (t && k && k.net >= 1) t.textContent += ' · ' + Math.round(k.net) + ' kcal ativas';
+  kcalCard();
 }
 const itemOf = u => { const T = treino(); return T && T.itens.find(x => x.u === u); };
 function entryOf(cur, it) { return cur.ex[it.u] || (cur.ex[it.u] = { x: it.ex, sets: [] }); }
@@ -217,7 +333,7 @@ function toggleOk(u, k, row) {
   if (st.ok) st.ok = false;
   else {
     row.querySelectorAll('input').forEach(inp => { const fl = inp.dataset.f; let v = num(inp.value); if (v == null) v = num(inp.dataset.pv); if (v != null) { st[fl] = v; inp.value = fmtN(v); } });
-    const need = reg === 'seg' ? 's' : 'r';
+    const need = reg === 'seg' ? 's' : reg === 'min' ? 'm' : 'r';
     if (st[need] == null) { const i = row.querySelector(`input[data-f="${need}"]`); row.classList.remove('shake'); void row.offsetWidth; row.classList.add('shake'); if (i) i.focus(); return; }
     st.ok = true; st.at = Date.now();
   }
@@ -260,8 +376,13 @@ function closeModal(fromPop) {
   if (!fromPop) { try { history.back(); } catch (e) {} }
 }
 window.addEventListener('popstate', () => closeModal(true));
+document.addEventListener('toggle', e => { if (e.target.id === 'kd') S.kdOpen = e.target.open; }, true);
 const sheetHead = (small, title) => `<div class="shh"><div><small>${small}</small><h2>${title}</h2></div><button type="button" class="icb" data-act="close" aria-label="Fechar" style="color:var(--ink)">${ICON.x}</button></div>`;
 
+function metTxt(id) {
+  const m = metOf(id), v = metOf(id, 'vig'), r = rmrEm(hoje());
+  return fmtN(m.met) + ' MET (Compêndio 2024, código ' + m.cod + ')' + (v.cod !== m.cod ? '; ' + fmtN(v.met) + ' MET se vigoroso' : '') + (r ? ' · para você, ≈ ' + fmtN(KCAL_MIN(m.met, r.kg)) + ' kcal por minuto' : '');
+}
 function openEx(id, pick) {
   const E = exOf(id); if (!E) return;
   const a = E.a && ANIM.has(E.a) ? E.a : null;
@@ -270,10 +391,10 @@ function openEx(id, pick) {
   const html = sheetHead(esc(E.g) + ' · ' + esc(E.eq), esc(E.n)) +
     `<div class="stage" id="stage">${a ? '' : `<p class="none">Ainda não há animação para este exercício.<br>Veja os vídeos abaixo.</p>`}</div>` +
     (a ? `<p class="vw">Vista ${esc(ANIM.view(a))} · ${ANIM.iso(a) ? 'posição mantida' : 'ritmo 2 s descendo / 2 s subindo'}</p><ol class="cues">${ANIM.cues(a).map(c => `<li>${esc(c)}</li>`).join('')}</ol>` : '') +
-    `<dl class="inf"><dt>Músculo principal</dt><dd>${esc(E.g)}</dd>${E.m && E.m.length ? `<dt>Também trabalha</dt><dd>${esc(E.m.join(', '))}</dd>` : ''}<dt>Equipamento</dt><dd>${esc(E.eq)}</dd><dt>Tipo</dt><dd>${E.tp === 'composto' ? 'Composto (várias articulações)' : 'Isolado (uma articulação)'}</dd>${E.al && E.al.length ? `<dt>Também chamado</dt><dd>${esc(E.al.join(', '))}</dd>` : ''}${E.en ? `<dt>Em inglês</dt><dd>${esc(E.en)}</dd>` : ''}</dl>` +
+    `<dl class="inf"><dt>Músculo principal</dt><dd>${esc(E.g)}</dd>${E.m && E.m.length ? `<dt>Também trabalha</dt><dd>${esc(E.m.join(', '))}</dd>` : ''}<dt>Equipamento</dt><dd>${esc(E.eq)}</dd><dt>Gasto energético</dt><dd>${metTxt(id)}</dd><dt>Tipo</dt><dd>${E.tp === 'composto' ? 'Composto (várias articulações)' : 'Isolado (uma articulação)'}</dd>${E.al && E.al.length ? `<dt>Também chamado</dt><dd>${esc(E.al.join(', '))}</dd>` : ''}${E.en ? `<dt>Em inglês</dt><dd>${esc(E.en)}</dd>` : ''}</dl>` +
     (h.length ? `<p class="msg">Últimos registros: ${h.map(x => fmtD(x.date) + ' ' + esc(summary(E.reg, x.sets))).join(' · ')}</p>` : '') +
     `<div class="acts" style="margin-top:16px"><a class="sb" href="https://www.youtube.com/results?search_query=${q}" target="_blank" rel="noopener">Ver vídeos no YouTube</a>${pick ? `<button type="button" class="sb pri" data-act="pickthis" data-x="${esc(id)}">Adicionar à ficha</button>` : ''}</div>` +
-    `<p class="msg">Desenho esquemático para lembrar o movimento. Ajuste a execução com o professor da academia.</p>`;
+    `<p class="msg">Desenho esquemático para lembrar o movimento. Ajuste a execução com o professor da academia.</p><button type="button" class="sb" data-act="kcalinfo">Como as calorias são calculadas</button>`;
   openModal(html, m => { if (a) stopAnim = ANIM.play(m.querySelector('#stage'), a, E.eq); });
   modalCb = pick || null;
 }
@@ -315,7 +436,7 @@ function newExForm() {
    <div class="fld full"><label for="nx-n">Nome</label><input id="nx-n" required autocomplete="off"></div>
    <div class="fld"><label for="nx-g">Grupo muscular</label><select id="nx-g">${GRUPOS.map(g => `<option>${g}</option>`).join('')}</select></div>
    <div class="fld"><label for="nx-eq">Equipamento</label><select id="nx-eq">${eqs.map(e => `<option>${esc(e)}</option>`).join('')}</select></div>
-   <div class="fld"><label for="nx-r">Registro</label><select id="nx-r"><option value="kg">Carga e repetições</option><option value="rep">Só repetições</option><option value="seg">Tempo (segundos)</option></select></div>
+   <div class="fld"><label for="nx-r">Registro</label><select id="nx-r"><option value="kg">Carga e repetições</option><option value="rep">Só repetições</option><option value="seg">Tempo (segundos)</option><option value="min">Minutos (cardio)</option></select></div>
    <div class="fld"><label for="nx-a">Animação parecida</label><select id="nx-a"><option value="">Nenhuma</option>${LIB.filter(e => e.a).map(e => `<option value="${e.a}">${esc(e.n)}</option>`).join('')}</select></div>
    <button class="go full" type="submit">Salvar exercício</button></form>`);
 }
@@ -354,10 +475,10 @@ function itemEditor(it, ii) {
   let h = `<div class="it" data-ii="${ii}"><div class="ith"><span class="sn">${ii + 1}</span><div><b>${esc(exName(it.ex, it))}</b><small>${it.s} × ${esc(repL(it, reg))} · ${it.d ? it.d + ' s' : 'sem descanso'}${it.bi ? ' · bi-set' : ''}${(it.alt || []).length ? ' · +' + it.alt.length + ' variação' : ''}</small></div><div class="mini"><button type="button" data-act="iup" aria-label="Subir">↑</button><button type="button" data-act="idown" aria-label="Descer">↓</button><button type="button" data-act="iopen" aria-label="Editar" aria-expanded="${open}">✎</button><button type="button" data-act="idel" aria-label="Remover">✕</button></div></div>`;
   if (open) h += `<div class="ite">
     <div class="fld"><label>Séries</label><input data-ei="s" inputmode="numeric" value="${it.s}"></div>
-    <div class="fld"><label>${reg === 'seg' ? 'Seg. mín.' : 'Rep. mín.'}</label><input data-ei="min" inputmode="numeric" value="${it.min}"></div>
-    <div class="fld"><label>${reg === 'seg' ? 'Seg. máx.' : 'Rep. máx.'}</label><input data-ei="max" inputmode="numeric" value="${it.max}"></div>
+    <div class="fld"><label>${({ seg: 'Seg.', min: 'Min.' })[reg] || 'Rep.'} mín.</label><input data-ei="min" inputmode="numeric" value="${it.min}"></div>
+    <div class="fld"><label>${({ seg: 'Seg.', min: 'Min.' })[reg] || 'Rep.'} máx.</label><input data-ei="max" inputmode="numeric" value="${it.max}"></div>
     <div class="fld"><label>Pausa (s)</label><input data-ei="d" inputmode="numeric" value="${it.d}"></div>
-    <div class="fld w2"><label>Registro</label><select data-ei="reg"><option value="">Padrão (${({ kg: 'carga', rep: 'repetições', seg: 'tempo' })[(exOf(it.ex) || {}).reg || 'kg']})</option><option value="kg"${it.reg === 'kg' ? ' selected' : ''}>Carga e repetições</option><option value="rep"${it.reg === 'rep' ? ' selected' : ''}>Só repetições</option><option value="seg"${it.reg === 'seg' ? ' selected' : ''}>Tempo</option></select></div>
+    <div class="fld w2"><label>Registro</label><select data-ei="reg"><option value="">Padrão (${({ kg: 'carga', rep: 'repetições', seg: 'tempo', min: 'minutos' })[(exOf(it.ex) || {}).reg || 'kg']})</option><option value="kg"${it.reg === 'kg' ? ' selected' : ''}>Carga e repetições</option><option value="rep"${it.reg === 'rep' ? ' selected' : ''}>Só repetições</option><option value="seg"${it.reg === 'seg' ? ' selected' : ''}>Tempo (s)</option><option value="min"${it.reg === 'min' ? ' selected' : ''}>Minutos (cardio)</option></select></div>
     <div class="fld w2"><label>Bi-set</label><label class="chkl" style="height:46px"><input type="checkbox" data-ei="bi"${it.bi ? ' checked' : ''}>Junto do próximo</label></div>
     <div class="fld w4"><label>Nome na ficha (opcional)</label><input data-ei="nome" value="${esc(it.nome || '')}" placeholder="${esc(exName(it.ex))}" autocomplete="off"></div>
     <div class="fld w4"><label>Observações</label><input data-ei="o" value="${esc(it.o || '')}" autocomplete="off"></div>
@@ -367,7 +488,7 @@ function itemEditor(it, ii) {
 const edT = el => S.edit.treinos[Number(el.closest('[data-ti]').dataset.ti)];
 const edI = el => edT(el).itens[Number(el.closest('[data-ii]').dataset.ii)];
 function nextLetter(f) { const used = new Set(f.treinos.map(t => t.k)); for (const c of 'ABCDEFGHIJ') if (!used.has(c)) return c; return 'T' + (f.treinos.length + 1); }
-function newItem(exId) { const E = exOf(exId) || {}; return E.reg === 'seg' ? { u: uid(), ex: exId, s: 3, min: 30, max: 45, d: 60, o: '' } : { u: uid(), ex: exId, s: 3, min: 10, max: 12, d: 60, o: '' }; }
+function newItem(exId) { const E = exOf(exId) || {}; if (E.reg === 'min') return { u: uid(), ex: exId, s: 1, min: 10, max: 20, d: 0, o: '' }; return E.reg === 'seg' ? { u: uid(), ex: exId, s: 3, min: 30, max: 45, d: 60, o: '' } : { u: uid(), ex: exId, s: 3, min: 10, max: 12, d: 60, o: '' }; }
 async function saveEdit() {
   const f = S.edit, msg = $('#emsg');
   f.nome = (f.nome || '').trim() || 'Minha ficha';
@@ -396,10 +517,10 @@ async function importFichaText(txt) {
     const T = { k: String(t.k || nextLetter(f)).toUpperCase().slice(0, 3), dia: Number.isInteger(t.dia) && t.dia >= 0 && t.dia <= 6 ? t.dia : '', foco: String(t.foco || '').slice(0, 120), itens: [] };
     for (const it of (t.itens || []).slice(0, 30)) {
       let ex = it.ex && exOf(it.ex) ? it.ex : matchEx(it.ex || it.nome || '');
-      if (!ex) { const c = { id: 'c-' + slug(it.nome || it.ex || 'exercicio') + '-' + uid().slice(0, 4), n: String(it.nome || it.ex || 'Exercício').slice(0, 80), g: GRUPOS.includes(it.grupo) ? it.grupo : 'Mobilidade', eq: String(it.eq || 'Outro').slice(0, 30), tp: 'isolado', reg: ['kg', 'rep', 'seg'].includes(it.reg) ? it.reg : 'kg', custom: 1 }; S.custom[c.id] = c; novos.push(c); ex = c.id; }
+      if (!ex) { const c = { id: 'c-' + slug(it.nome || it.ex || 'exercicio') + '-' + uid().slice(0, 4), n: String(it.nome || it.ex || 'Exercício').slice(0, 80), g: GRUPOS.includes(it.grupo) ? it.grupo : 'Mobilidade', eq: String(it.eq || 'Outro').slice(0, 30), tp: 'isolado', reg: ['kg', 'rep', 'seg', 'min'].includes(it.reg) ? it.reg : 'kg', custom: 1 }; S.custom[c.id] = c; novos.push(c); ex = c.id; }
       const x = { u: uid(), ex, s: Math.max(1, Math.round(num(it.s) ?? 3)), min: Math.round(num(it.min) ?? 10), max: Math.round(num(it.max) ?? num(it.min) ?? 12), d: Math.round(num(it.d) ?? 60), o: String(it.o || '').slice(0, 200) };
       if (it.nome && exOf(ex) && norm(it.nome) !== norm(exOf(ex).n)) x.nome = String(it.nome).slice(0, 80);
-      if (['kg', 'rep', 'seg'].includes(it.reg)) x.reg = it.reg; if (it.bi) x.bi = 1; if (it.rl) x.rl = String(it.rl).slice(0, 30);
+      if (['kg', 'rep', 'seg', 'min'].includes(it.reg)) x.reg = it.reg; if (it.bi) x.bi = 1; if (it.rl) x.rl = String(it.rl).slice(0, 30);
       const alt = (it.alt || []).map(a => exOf(a) ? a : matchEx(a)).filter(Boolean); if (alt.length) x.alt = alt;
       T.itens.push(x);
     }
@@ -410,42 +531,106 @@ async function importFichaText(txt) {
   return { f, novos: novos.length };
 }
 
-/* ---------------- BIKE ---------------- */
-const bikeList = () => Object.values(S.bike).sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : (b.created || 0) - (a.created || 0));
+/* ---------------- ATIVIDADES (bike, caminhada, trilha, corrida, natação…) ---------------- */
+// Tabelas do Compêndio 2024: [limite superior, MET, código]. Velocidade em km/h; potência em watts.
+const VEL = {
+  cam: [[3.2, 2.3, '17151'], [4.0, 2.8, '17152'], [4.5, 3.0, '17170'], [5.6, 3.8, '17190'], [6.4, 4.8, '17200'], [7.2, 5.5, '17220'], [8.0, 7.0, '17230'], [999, 8.5, '17231']],
+  cor: [[6.4, 6.0, '12010'], [6.9, 6.5, '12028'], [7.8, 7.8, '12029'], [8.5, 8.5, '12030'], [9.4, 9.0, '12045'], [10.2, 9.3, '12050'], [11.0, 10.5, '12060'], [11.7, 11.0, '12070'], [12.5, 11.8, '12080'], [13.5, 12.0, '12090'], [14.2, 12.5, '12100'], [15.0, 13.0, '12110'], [16.7, 14.8, '12120'], [18.6, 16.8, '12130'], [20.2, 18.5, '12132'], [21.8, 19.8, '12134'], [999, 23.0, '12135']],
+  bik: [[16.1, 4.0, '01010'], [19.3, 6.8, '01020'], [22.5, 8.0, '01030'], [25.8, 10.0, '01040'], [32.2, 12.0, '01050'], [999, 16.8, '01060']]
+};
+const WAT = {
+  erg: [[36, 3.5, '01210'], [56, 4.0, '01214'], [66, 5.0, '01216'], [86, 5.8, '01218'], [101, 6.0, '01220'], [126, 6.8, '01224'], [151, 8.0, '01228'], [200, 10.3, '01232'], [230, 10.8, '01236'], [261, 12.5, '01240'], [316, 13.8, '01244'], [99999, 16.3, '01248']],
+  remo: [[100, 5.0, '02071'], [150, 7.5, '02072'], [200, 11.0, '02073'], [99999, 14.0, '02074']]
+};
+// [chave, nome, grupo, {Leve, Moderada, Forte: [MET, código]}, extras]
+const ATIV = [
+  ['bike_erg', 'Bicicleta ergométrica', 'Bicicleta', { L: [4.0, '01214'], M: [6.0, '01220'], F: [8.0, '01228'] }, { w: 'erg' }],
+  ['bike_rua', 'Bicicleta na rua', 'Bicicleta', { L: [4.3, '01015'], M: [7.0, '01016'], F: [9.0, '01017'] }, { v: 'bik' }],
+  ['bike_mtb', 'Mountain bike (trilha de bike)', 'Bicicleta', { L: [5.8, '01013'], M: [8.5, '01009'], F: [14.0, '01003'] }, {}],
+  ['spinning', 'Spinning (aula)', 'Bicicleta', { L: [9.0, '01270'], M: [9.0, '01270'], F: [9.0, '01270'] }, {}],
+  ['caminhada', 'Caminhada', 'A pé', { L: [3.0, '17170'], M: [3.8, '17190'], F: [4.8, '17200'] }, { v: 'cam' }],
+  ['trilha', 'Trilha (caminhada na natureza)', 'A pé', { L: [3.8, '17081'], M: [5.3, '17082'], F: [7.0, '17035'] }, {}],
+  ['trilha_mochila', 'Trilha com mochila', 'A pé', { L: [7.8, '17012'], M: [7.8, '17012'], F: [7.8, '17012'] }, {}],
+  ['corrida', 'Corrida', 'A pé', { L: [6.0, '12010'], M: [7.5, '12020'], F: [10.5, '12145'] }, { v: 'cor' }],
+  ['escada', 'Subir escadas', 'A pé', { L: [4.5, '17133'], M: [6.8, '17131'], F: [9.3, '17134'] }, {}],
+  ['natacao', 'Natação (crawl)', 'Na água', { L: [5.8, '18240'], M: [8.0, '18290'], F: [9.8, '18230'] }, {}],
+  ['hidro', 'Hidroginástica', 'Na água', { L: [3.8, '18356'], M: [5.5, '18355'], F: [7.5, '18358'] }, {}],
+  ['eliptico', 'Elíptico (transport)', 'Academia', { L: [5.0, '02048'], M: [5.0, '02048'], F: [9.0, '02049'] }, {}],
+  ['remo', 'Remo ergômetro', 'Academia', { L: [5.0, '02071'], M: [7.5, '02072'], F: [11.0, '02073'] }, { w: 'remo' }],
+  ['simulador_escada', 'Simulador de escada', 'Academia', { L: [9.3, '02065'], M: [9.3, '02065'], F: [9.3, '02065'] }, {}],
+  ['corda', 'Pular corda', 'Academia', { L: [9.0, '02069'], M: [11.0, '02068'], F: [11.0, '02068'] }, {}],
+  ['circuito', 'Circuito / funcional', 'Academia', { L: [3.5, '02034'], M: [5.0, '02035'], F: [7.5, '02040'] }, {}],
+  ['hiit', 'HIIT (intervalado intenso)', 'Academia', { L: [5.0, '02035'], M: [7.0, '02210'], F: [11.0, '02214'] }, {}],
+  ['yoga', 'Yoga', 'Corpo e mente', { L: [2.3, '02150'], M: [4.0, '02160'], F: [8.0, '02153'] }, {}],
+  ['pilates', 'Pilates', 'Corpo e mente', { L: [1.8, '02103'], M: [2.8, '02105'], F: [2.8, '02105'] }, {}],
+  ['alongamento', 'Alongamento', 'Corpo e mente', { L: [2.3, '02101'], M: [2.3, '02101'], F: [2.3, '02101'] }, {}],
+  ['futebol', 'Futebol', 'Esportes', { L: [7.0, '15610'], M: [7.0, '15610'], F: [9.5, '15605'] }, {}],
+  ['futsal', 'Futsal', 'Esportes', { L: [7.8, '15195'], M: [7.8, '15195'], F: [7.8, '15195'] }, {}],
+  ['volei', 'Vôlei', 'Esportes', { L: [4.0, '15710'], M: [4.0, '15710'], F: [4.0, '15710'] }, {}],
+  ['volei_praia', 'Vôlei de praia', 'Esportes', { L: [8.0, '15725'], M: [8.0, '15725'], F: [8.0, '15725'] }, {}],
+  ['basquete', 'Basquete', 'Esportes', { L: [7.5, '15055'], M: [7.5, '15055'], F: [8.0, '15040'] }, {}],
+  ['tenis', 'Tênis', 'Esportes', { L: [6.0, '15680'], M: [6.8, '15675'], F: [8.0, '15676'] }, {}],
+  ['outra', 'Outra atividade', 'Outras', { L: [2.5, ''], M: [4.5, ''], F: [7.0, ''] }, {}]
+].map(([k, n, g, i, o]) => Object.assign({ k, n, g, i }, o));
+const ATM = {}; ATIV.forEach(a => ATM[a.k] = a);
+const INT = { Leve: 'L', Moderada: 'M', Forte: 'F' };
+const atKey = b => b.at || ({ 'Ergométrica': 'bike_erg', 'Rua': 'bike_rua', 'Trilha': 'bike_mtb' }[b.tipo]) || 'outra';
+const faixa = (T, x) => { for (const r of T) if (x < r[0]) return [r[1], r[2]]; const l = T[T.length - 1]; return [l[1], l[2]]; };
+function atMet(b) {
+  const A = ATM[atKey(b)] || ATM.outra;
+  if (A.w && b.w) return faixa(WAT[A.w], b.w).concat('pela potência');
+  if (A.v && b.km && b.min) { const v = b.km / (b.min / 60); return faixa(VEL[A.v], v).concat('pela velocidade (' + fmtN(v) + ' km/h)'); }
+  const r = A.i[INT[b.int] || 'M']; return [r[0], r[1], r[1] ? 'pela intensidade' : 'estimativa pela faixa de intensidade'];
+}
+function atKcal(b) { const r = rmrEm(b.date); if (!r) return null; const [met, cod, how] = atMet(b); return Object.assign({ met, cod, how }, kcalDe(met, b.min || 0, r)); }
+const ativList = () => Object.values(S.bike).sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : (b.created || 0) - (a.created || 0));
 function weekStart(d) { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; }
-function renderBike() {
+function renderAtiv() {
   paint(PAL[3]);
-  $('#band').innerHTML = `<div class="in">${bandTop()}<h1>Bicicleta</h1><p class="sub" id="bsub"></p></div>`;
-  $('#view').innerHTML = warnHTML() + `<form class="card" id="bform"><h2>Novo pedal</h2><div class="grid2">
-   <div class="fld"><label for="b-date">Data</label><input type="date" id="b-date" value="${hoje()}"></div>
-   <div class="fld"><label for="b-tipo">Tipo</label><select id="b-tipo">${['Ergométrica', 'Rua', 'Trilha'].map(t => `<option${t === S.bk.tipo ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
-   <div class="fld"><label for="b-min">Duração (min)</label><input id="b-min" inputmode="numeric" autocomplete="off" placeholder="40"></div>
-   <div class="fld"><label for="b-km">Distância (km)</label><input id="b-km" inputmode="decimal" autocomplete="off" placeholder="opcional"></div>
-   <div class="fld full"><label>Intensidade</label><div class="pill" role="group" aria-label="Intensidade">${['Leve', 'Moderada', 'Forte'].map(t => `<button type="button" data-act="bint" data-v="${t}" aria-pressed="${t === S.bk.int}">${t}</button>`).join('')}</div></div>
-   <div class="fld full"><label for="b-obs">Observações</label><textarea id="b-obs" placeholder="Percurso, como se sentiu…"></textarea></div>
-  </div><button class="go" type="submit">Salvar pedal</button><p class="msg" id="bmsg" role="status"></p></form>
+  $('#band').innerHTML = `<div class="in">${bandTop()}<h1>Atividades</h1><p class="sub" id="bsub"></p></div>`;
+  const grupos = [...new Set(ATIV.map(a => a.g))], A = ATM[S.at.k] || ATIV[0];
+  $('#view').innerHTML = warnHTML() + `<form class="card" id="aform"><h2>Nova atividade</h2><div class="grid2">
+   <div class="fld full"><label for="a-tipo">Atividade</label><select id="a-tipo">${grupos.map(g => `<optgroup label="${esc(g)}">${ATIV.filter(a => a.g === g).map(a => `<option value="${a.k}"${a.k === A.k ? ' selected' : ''}>${esc(a.n)}</option>`).join('')}</optgroup>`).join('')}</select></div>
+   <div class="fld"><label for="a-date">Data</label><input type="date" id="a-date" value="${hoje()}"></div>
+   <div class="fld"><label for="a-min">Duração (min)</label><input id="a-min" inputmode="numeric" autocomplete="off" placeholder="40"></div>
+   <div class="fld" id="a-km-f"${A.v ? '' : ' hidden'}><label for="a-km">Distância (km)</label><input id="a-km" inputmode="decimal" autocomplete="off" placeholder="opcional"></div>
+   <div class="fld" id="a-w-f"${A.w ? '' : ' hidden'}><label for="a-w">Potência média (W)</label><input id="a-w" inputmode="numeric" autocomplete="off" placeholder="opcional"></div>
+   <div class="fld full"><label>Intensidade</label><div class="pill" role="group" aria-label="Intensidade">${['Leve', 'Moderada', 'Forte'].map(t => `<button type="button" data-act="aint" data-v="${t}" aria-pressed="${t === S.at.int}">${t}</button>`).join('')}</div></div>
+   <div class="fld full"><label for="a-obs">Observações</label><textarea id="a-obs" placeholder="Percurso, como se sentiu…"></textarea></div>
+  </div><p class="est" id="a-est"></p><button class="go" type="submit">Salvar atividade</button><p class="msg" id="amsg" role="status"></p></form>
   <section class="card"><h2>Minutos por semana</h2><div id="bweeks"></div></section>
   <section class="card"><h2>Histórico</h2><div class="rows" id="blist"></div></section>`;
-  bikeParts();
+  ativEst(); ativParts();
 }
-function bikeParts() {
-  const L = bikeList(), box = $('#blist'), wb = $('#bweeks'); if (!box) return;
-  box.innerHTML = L.length ? L.slice(0, 60).map(b => { const sp = b.km && b.min ? b.km / (b.min / 60) : null; return `<div class="row"><div><b>${fmtD(b.date)} · ${esc(b.tipo || '')}</b><small>${b.min || 0} min${b.km ? ' · ' + fmtN(b.km) + ' km' : ''}${sp ? ' · ' + fmtN(sp) + ' km/h' : ''}${b.int ? ' · ' + esc(b.int) : ''}</small>${b.obs ? `<small>${esc(b.obs)}</small>` : ''}</div><button type="button" class="sb del" data-act="bdel" data-id="${esc(b.id)}">Apagar</button></div>`; }).join('') : `<p class="msg">Nenhum pedal registrado ainda.</p>`;
+function ativForm() { return { at: $('#a-tipo').value, date: $('#a-date').value || hoje(), min: num($('#a-min').value), km: num($('#a-km').value), w: num($('#a-w').value), int: S.at.int }; }
+function ativEst() {
+  const el = $('#a-est'); if (!el) return; const b = ativForm(), A = ATM[b.at] || ATM.outra;
+  $('#a-km-f').hidden = !A.v; $('#a-w-f').hidden = !A.w;
+  const r = rmrEm(b.date);
+  if (!r) { el.innerHTML = `Registre seu peso para ver as calorias. <button type="button" class="sb" data-act="medida">Registrar peso</button>`; return; }
+  const [met, , how] = atMet(Object.assign({}, b, { km: A.v ? b.km : null, w: A.w ? b.w : null }));
+  const k = b.min ? kcalDe(met, b.min, r) : null;
+  el.textContent = (k ? '≈ ' + Math.round(k.net) + ' kcal ativas (' + Math.round(k.gross) + ' no total) · ' : '') + 'MET ' + fmtN(met) + ', ' + how;
+}
+function ativParts() {
+  const L = ativList(), box = $('#blist'), wb = $('#bweeks'); if (!box) return;
+  box.innerHTML = L.length ? L.slice(0, 80).map(b => { const A = ATM[atKey(b)] || ATM.outra, k = atKcal(b), sp = b.km && b.min ? b.km / (b.min / 60) : null; return `<div class="row"><div><b>${fmtD(b.date)} · ${esc(A.n)}</b><small>${b.min || 0} min${b.km ? ' · ' + fmtN(b.km) + ' km' : ''}${sp ? ' · ' + fmtN(sp) + ' km/h' : ''}${b.w ? ' · ' + b.w + ' W' : ''}${b.int ? ' · ' + esc(b.int) : ''}${k ? ' · <strong>' + Math.round(k.net) + ' kcal ativas</strong>' : ''}</small>${b.obs ? `<small>${esc(b.obs)}</small>` : ''}</div><button type="button" class="sb del" data-act="adel" data-id="${esc(b.id)}">Apagar</button></div>`; }).join('') : `<p class="msg">Nenhuma atividade registrada ainda.</p>`;
   const w0 = weekStart(new Date()), weeks = [];
   for (let i = 7; i >= 0; i--) { const a = new Date(w0); a.setDate(a.getDate() - 7 * i); const b = new Date(a); b.setDate(b.getDate() + 7); weeks.push({ a, m: L.filter(x => x.date >= ymd(a) && x.date < ymd(b)).reduce((s, x) => s + (x.min || 0), 0) }); }
   const mx = Math.max(60, ...weeks.map(w => w.m));
   wb.innerHTML = weeks.map((w, i) => `<div class="wk"><span>${i === 7 ? 'Esta' : fmtD(ymd(w.a))}</span><span class="tr"><i style="width:${100 * w.m / mx}%"></i></span><span>${w.m} min</span></div>`).join('');
-  const ws = ymd(w0), wk = L.filter(b => b.date >= ws), wm = wk.reduce((a, b) => a + (b.min || 0), 0), km = wk.reduce((a, b) => a + (b.km || 0), 0);
-  $('#bsub').textContent = `Esta semana: ${wm} min${km ? ' · ' + fmtN(km) + ' km' : ''} em ${wk.length} ${wk.length === 1 ? 'pedal' : 'pedais'}`;
+  const ws = ymd(w0), wk = L.filter(b => b.date >= ws), wm = wk.reduce((a, b) => a + (b.min || 0), 0), kc = wk.reduce((a, b) => { const k = atKcal(b); return a + (k ? k.net : 0); }, 0);
+  $('#bsub').textContent = `Esta semana: ${wm} min${kc ? ' · ' + Math.round(kc) + ' kcal ativas' : ''} em ${wk.length} ${wk.length === 1 ? 'atividade' : 'atividades'}`;
 }
-async function saveBike() {
-  const min = num($('#b-min').value), km = num($('#b-km').value), msg = $('#bmsg');
-  if (!min) { msg.textContent = 'Informe a duração em minutos.'; $('#b-min').focus(); return; }
-  const b = { id: 'b-' + Date.now().toString(36) + uid().slice(0, 3), date: $('#b-date').value || hoje(), tipo: $('#b-tipo').value, min: Math.round(min), int: S.bk.int, created: Date.now() };
-  if (km) b.km = km; const obs = $('#b-obs').value.trim(); if (obs) b.obs = obs.slice(0, 500);
-  S.bk.tipo = b.tipo; S.bike[b.id] = b;
-  try { await DB.put('bike', b); askPersist(); msg.textContent = 'Pedal salvo.'; } catch (e) { msg.textContent = 'Não consegui salvar.'; }
-  $('#b-min').value = ''; $('#b-km').value = ''; $('#b-obs').value = ''; bikeParts();
+async function saveAtiv() {
+  const f = ativForm(), msg = $('#amsg'), A = ATM[f.at] || ATM.outra;
+  if (!f.min) { msg.textContent = 'Informe a duração em minutos.'; $('#a-min').focus(); return; }
+  const b = { id: 'b-' + Date.now().toString(36) + uid().slice(0, 3), date: f.date, at: A.k, min: Math.round(f.min), int: S.at.int, created: Date.now() };
+  if (f.km && A.v) b.km = f.km; if (f.w && A.w) b.w = Math.round(f.w);
+  const obs = $('#a-obs').value.trim(); if (obs) b.obs = obs.slice(0, 500);
+  S.at.k = A.k; S.bike[b.id] = b;
+  try { await DB.put('bike', b); askPersist(); msg.textContent = 'Atividade salva.'; } catch (e) { msg.textContent = 'Não consegui salvar.'; }
+  ['#a-min', '#a-km', '#a-w', '#a-obs'].forEach(s => { $(s).value = ''; }); ativEst(); ativParts();
 }
 
 /* ---------------- EVOLUÇÃO ---------------- */
@@ -454,35 +639,60 @@ function exStats(exId) {
   return hist(exId).map(o => {
     const ok = okSets({ sets: o.sets }), r = { date: o.date, sets: o.sets };
     if (reg === 'kg') { r.max = Math.max(...ok.map(x => x.kg || 0)); r.e1rm = Math.max(...ok.map(x => (x.kg || 0) * (1 + (x.r || 0) / 30))); r.vol = ok.reduce((a, x) => a + (x.kg || 0) * (x.r || 0), 0); }
-    else if (reg === 'seg') r.max = Math.max(...ok.map(x => x.s || 0)); else r.max = Math.max(...ok.map(x => x.r || 0));
+    else if (reg === 'seg') r.max = Math.max(...ok.map(x => x.s || 0)); else if (reg === 'min') r.max = ok.reduce((a, x) => a + (x.m || 0), 0); else r.max = Math.max(...ok.map(x => x.r || 0));
     return r;
   });
 }
+function kcalPeriodo(a, b) { let m = 0, at = 0; for (const id in S.ses) { const s = S.ses[id]; if (s.date >= a && s.date < b) { const k = sesKcal(s); if (k) m += k.net; } } for (const x of Object.values(S.bike)) if (x.date >= a && x.date < b) { const k = atKcal(x); if (k) at += k.net; } return { m, at }; }
+function corpoHTML() {
+  const M = medidas(), r = rmrEm(hoje()), last = M[M.length - 1];
+  if (!M.length) return `<section class="card"><h2>Corpo e calorias</h2><p class="msg" style="margin-top:0">Com seu peso (e, se quiser, altura, idade, sexo e % de gordura), o app calcula as calorias de cada treino e atividade e acompanha a evolução do seu peso.</p><div class="acts"><button type="button" class="sb pri" data-act="medida">Registrar peso</button><button type="button" class="sb" data-act="perfil">Meus dados</button><button type="button" class="sb" data-act="kcalinfo">Como o cálculo é feito</button></div></section>`;
+  const first = M[0], dif = last.kg - first.kg;
+  return `<section class="card"><h2>Corpo e calorias</h2>
+   <div class="kp2"><div><small>Peso</small><b>${fmtN(last.kg)} kg</b><small>${fmtD(last.date)}${M.length > 1 ? ' · ' + (dif <= 0 ? '−' : '+') + fmtN(Math.abs(dif)) + ' kg desde ' + fmtD(first.date) : ''}</small></div>
+   <div><small>Gordura</small><b>${last.bf != null ? fmtN(last.bf) + '%' : '—'}</b><small>${last.bf != null ? 'massa magra ' + fmtN(last.kg * (1 - last.bf / 100)) + ' kg' : 'opcional'}</small></div>
+   <div><small>Repouso</small><b>${r ? Math.round(r.day).toLocaleString('pt-BR') : '—'}</b><small>kcal por dia</small></div></div>
+   ${r ? `<p class="msg">Metabolismo de repouso estimado pela ${esc(r.eq)}.</p>` : ''}
+   ${M.length > 1 ? '<div class="fig" id="figp" style="height:200px"></div>' : ''}
+   <div class="acts"><button type="button" class="sb pri" data-act="medida">Registrar medida</button><button type="button" class="sb" data-act="perfil">Meus dados</button><button type="button" class="sb" data-act="kcalinfo">Como o cálculo é feito</button></div>
+   <details class="dir" style="background:var(--bg)"><summary>Medidas registradas (${M.length})</summary><div class="rows">${M.slice().reverse().map(m => `<div class="row"><div><b>${fmtD(m.date)} · ${fmtN(m.kg)} kg</b>${m.bf != null ? `<small>${fmtN(m.bf)}% de gordura</small>` : ''}</div><button type="button" class="sb del" data-act="mdel" data-d="${esc(m.date)}">Apagar</button></div>`).join('')}</div></details></section>`;
+}
+function kcalSemHTML() {
+  if (!medidas().length) return '';
+  const w0 = weekStart(new Date()), W = [];
+  for (let i = 7; i >= 0; i--) { const a = new Date(w0); a.setDate(a.getDate() - 7 * i); const b = new Date(a); b.setDate(b.getDate() + 7); W.push(Object.assign({ a }, kcalPeriodo(ymd(a), ymd(b)))); }
+  const mx = Math.max(300, ...W.map(w => w.m + w.at));
+  return `<section class="card"><h2>Calorias ativas por semana</h2>${W.map((w, i) => `<div class="wk"><span>${i === 7 ? 'Esta' : fmtD(ymd(w.a))}</span><span class="tr st2"><i style="width:${100 * w.m / mx}%;background:var(--ink)"></i><i style="width:${100 * w.at / mx}%"></i></span><span>${Math.round(w.m + w.at).toLocaleString('pt-BR')} kcal</span></div>`).join('')}<div class="lg"><span><i style="background:var(--ink)"></i>Musculação</span><span><i style="background:var(--K)"></i>Atividades</span></div></section>`;
+}
+let roP = null;
 function renderEvo() {
   paint(['var(--ink)', 'var(--bg)', 'var(--ink)']);
   const days = {}, t = hoje(), f = ficha();
   for (const id in S.ses) { const s = S.ses[id]; if (Object.values(s.ex || {}).some(en => okSets(en).length)) { const fd = S.fichas[s.ficha]; (days[s.date] = days[s.date] || {}).tr = (days[s.date].tr || { k: s.treino, p: palOf(fd, s.treino) }); } }
   for (const id in S.bike) { const b = S.bike[id]; (days[b.date] = days[b.date] || {}).k = 1; }
   const d30 = new Date(); d30.setDate(d30.getDate() - 29); const s30 = ymd(d30);
-  let n30 = 0, sets30 = 0; for (const id in S.ses) { const s = S.ses[id]; if (s.date < s30 || s.date > t) continue; const c = Object.values(s.ex || {}).reduce((a, en) => a + okSets(en).length, 0); if (c) { n30++; sets30 += c; } }
-  const m0 = t.slice(0, 7), bm = Object.values(S.bike).filter(b => b.date.slice(0, 7) === m0).reduce((a, b) => a + (b.min || 0), 0);
-  $('#band').innerHTML = `<div class="in">${bandTop()}<h1>Evolução</h1><p class="sub">Frequência, cargas e pedais</p><div class="kpis"><div><b>${n30}</b><small>treinos em 30 dias</small></div><div><b>${sets30}</b><small>séries em 30 dias</small></div><div><b>${bm}</b><small>min de bike no mês</small></div></div></div>`;
+  let n30 = 0; for (const id in S.ses) { const s = S.ses[id]; if (s.date >= s30 && s.date <= t && Object.values(s.ex || {}).some(en => okSets(en).length)) n30++; }
+  const d7 = new Date(); d7.setDate(d7.getDate() - 6); const k7 = kcalPeriodo(ymd(d7), ymd(new Date(Date.now() + 864e5)));
+  const M = medidas(), last = M[M.length - 1];
+  $('#band').innerHTML = `<div class="in">${bandTop()}<h1>Evolução</h1><p class="sub">Corpo, calorias, frequência e cargas</p><div class="kpis"><div><b>${n30}</b><small>treinos em 30 dias</small></div><div><b>${last ? Math.round(k7.m + k7.at).toLocaleString('pt-BR') : '—'}</b><small>kcal ativas em 7 dias</small></div><div><b>${last ? fmtN(last.kg) : '—'}</b><small>kg, peso atual</small></div></div></div>`;
   const w0 = weekStart(new Date()); let cal = `<div class="cal"><span></span>${['S', 'T', 'Q', 'Q', 'S', 'S', 'D'].map(x => `<span class="h">${x}</span>`).join('')}`;
   for (let i = 9; i >= 0; i--) { const a = new Date(w0); a.setDate(a.getDate() - 7 * i); cal += `<span class="w">${fmtD(ymd(a))}</span>`; for (let j = 0; j < 7; j++) { const d = new Date(a); d.setDate(d.getDate() + j); const k = ymd(d), x = days[k] || {}, fu = k > t; cal += `<span class="d${fu ? ' fu' : ''}${x.k ? ' k' : ''}${k === t ? ' today' : ''}"${x.tr ? ` style="background:${x.tr.p[0]};color:${x.tr.p[1]}"` : ''} title="${fmtD(k)}">${x.tr ? esc(x.tr.k) : ''}</span>`; } }
-  cal += `</div><div class="lg">${f ? f.treinos.map((tt, i) => `<span><i style="background:${PAL[i % PAL.length][0]}"></i>Treino ${esc(tt.k)}</span>`).join('') : ''}<span><i style="background:var(--K)"></i>Bike</span></div>`;
+  cal += `</div><div class="lg">${f ? f.treinos.map((tt, i) => `<span><i style="background:${PAL[i % PAL.length][0]}"></i>Treino ${esc(tt.k)}</span>`).join('') : ''}<span><i style="background:var(--K)"></i>Atividade</span></div>`;
   const withH = new Set(); for (const id in S.ses) for (const u in S.ses[id].ex || {}) { const en = S.ses[id].ex[u]; if (okSets(en).length) withH.add(en.x); }
   const inF = new Set(); if (f) f.treinos.forEach(tt => tt.itens.forEach(it => { inF.add(it.ex); (it.alt || []).forEach(a => inF.add(a)); }));
   const keys = [...new Set([...withH, ...inF])].filter(exOf).sort((a, b) => (withH.has(b) - withH.has(a)) || exName(a).localeCompare(exName(b), 'pt'));
-  if (!S.ev || !exOf(S.ev)) S.ev = [...withH].find(k => (exOf(k) || {}).reg === 'kg') || keys[0] || null;
-  $('#view').innerHTML = warnHTML() + `<section class="card"><h2>Últimas 10 semanas</h2>${cal}</section>
+  if (!S.ev || !exOf(S.ev) || (!withH.has(S.ev) && withH.size)) S.ev = [...withH].find(k => (exOf(k) || {}).reg === 'kg') || keys[0] || null;
+  $('#view').innerHTML = warnHTML() + corpoHTML() + kcalSemHTML() + `<section class="card"><h2>Últimas 10 semanas</h2>${cal}</section>
    <section class="card"><h2>Evolução por exercício</h2>${keys.length ? `<select class="big" id="evsel" aria-label="Exercício">${keys.map(k => `<option value="${esc(k)}"${k === S.ev ? ' selected' : ''}>${withH.has(k) ? '' : '(sem registro) '}${esc(exName(k))}</option>`).join('')}</select>` : ''}<div id="evbody"></div></section>`;
+  const fp = $('#figp'); if (roP) roP.disconnect(); if (fp) { const pts = M.map(m => ({ d: m.date, y: m.kg })); roP = new ResizeObserver(() => drawChart(fp, pts, 'kg')); roP.observe(fp); }
   evBody();
 }
+
 let ro = null;
 function evBody() {
   const box = $('#evbody'); if (!box) return; if (!S.ev) { box.innerHTML = '<p class="msg">Sem exercícios ainda.</p>'; return; }
   const E = exOf(S.ev) || {}, reg = E.reg || 'kg', st = exStats(S.ev);
-  const mets = reg === 'kg' ? [['max', 'Carga máxima', 'kg'], ['e1rm', '1RM estimado', 'kg'], ['vol', 'Volume', 'kg']] : reg === 'seg' ? [['max', 'Tempo máximo', 's']] : [['max', 'Repetições máx.', 'rep']];
+  const mets = reg === 'kg' ? [['max', 'Carga máxima', 'kg'], ['e1rm', '1RM estimado', 'kg'], ['vol', 'Volume', 'kg']] : reg === 'seg' ? [['max', 'Tempo máximo', 's']] : reg === 'min' ? [['max', 'Minutos no dia', 'min']] : [['max', 'Repetições máx.', 'rep']];
   if (!mets.some(m => m[0] === S.met)) S.met = 'max'; const M = mets.find(m => m[0] === S.met);
   const pts = st.map(o => ({ d: o.date, y: o[S.met] }));
   let head = ''; if (pts.length) { const l = pts[pts.length - 1], f0 = pts[0], dif = l.y - f0.y; head = `<p style="margin:14px 0 0"><span class="big">${fmtN(l.y)} ${M[2]}</span><br><span class="msg">${pts.length > 1 ? (dif >= 0 ? '+' : '−') + fmtN(Math.abs(dif)) + ' ' + M[2] + ' desde ' + fmtD(f0.d) : 'Primeiro registro em ' + fmtD(l.d)}</span></p>`; }
@@ -519,7 +729,7 @@ function openSettings() {
    <div class="card"><h3>Backup</h3><p class="msg">Seus registros ficam guardados só neste aparelho. Último backup: <b>${lb}</b>.</p>
     <div class="acts"><button type="button" class="sb pri" data-act="bk-exp">Salvar backup</button>${navigator.canShare ? '<button type="button" class="sb" data-act="bk-share">Enviar backup (Drive, WhatsApp…)</button>' : ''}<label class="sb" for="bk-file">Restaurar backup</label><input type="file" id="bk-file" accept=".json,application/json" hidden></div>
     <p class="msg" id="bk-msg" role="status"></p></div>
-   <div class="card"><h3>Dados para análise</h3><p class="msg">Planilhas em CSV (abrem no R, Excel ou Google Planilhas).</p><div class="acts"><button type="button" class="sb" data-act="csv-s">Séries de musculação</button><button type="button" class="sb" data-act="csv-b">Pedais</button></div></div>
+   <div class="card"><h3>Dados para análise</h3><p class="msg">Planilhas em CSV (abrem no R, Excel ou Google Planilhas).</p><div class="acts"><button type="button" class="sb" data-act="csv-s">Séries de musculação</button><button type="button" class="sb" data-act="csv-b">Atividades</button><button type="button" class="sb" data-act="csv-k">Calorias por dia</button><button type="button" class="sb" data-act="csv-m">Peso e medidas</button></div></div>
    <div class="card"><h3>Durante o treino</h3><label class="chkl"><input type="checkbox" id="opt-wake"${S.meta.wake === false ? '' : ' checked'}>Manter a tela ligada na aba Treino</label><p class="msg">Assim o cronômetro de descanso toca mesmo com o celular parado.</p></div>
    <div class="card"><h3>App</h3><p class="msg">Versão ${APP_VERSION}${PREVIEW ? ' · prévia no Claude' : ''}</p><div class="acts">${installEvt ? '<button type="button" class="sb pri" data-act="install">Instalar app</button>' : ''}<button type="button" class="sb" data-act="upd-check">Procurar atualização</button></div><p class="msg" id="upd-msg"></p>
    ${installEvt ? '' : '<p class="msg">Para instalar: no Chrome do Android, abra o menu ⋮ e toque em "Instalar app" ou "Adicionar à tela inicial".</p>'}</div>`);
@@ -551,7 +761,9 @@ function csvSeries() {
   Object.values(S.ses).sort((a, b) => a.date < b.date ? -1 : 1).forEach(s => { const f = S.fichas[s.ficha]; for (const u in s.ex || {}) { const en = s.ex[u], E = exOf(en.x) || {}; (en.sets || []).forEach((x, i) => { if (x && x.ok) rows.push([s.date, f ? f.nome : '', s.treino, en.x, E.n || '', E.g || '', E.eq || '', i + 1, x.kg ?? '', x.r ?? '', x.s ?? '']); }); } });
   return rows.map(r => r.map(csvCell).join(',')).join('\n');
 }
-function csvBike() { const rows = [['data', 'tipo', 'minutos', 'km', 'intensidade', 'observacoes']]; bikeList().reverse().forEach(b => rows.push([b.date, b.tipo, b.min, b.km ?? '', b.int || '', b.obs || ''])); return rows.map(r => r.map(csvCell).join(',')).join('\n'); }
+function csvBike() { const rows = [['data', 'atividade', 'minutos', 'km', 'watts', 'intensidade', 'met', 'codigo_compendio', 'kcal_ativas', 'kcal_totais', 'observacoes']]; ativList().reverse().forEach(b => { const k = atKcal(b), [met, cod] = atMet(b); rows.push([b.date, (ATM[atKey(b)] || ATM.outra).n, b.min, b.km ?? '', b.w ?? '', b.int || '', met, cod, k ? Math.round(k.net) : '', k ? Math.round(k.gross) : '', b.obs || '']); }); return rows.map(r => r.map(csvCell).join(',')).join('\n'); }
+function csvKcal() { const rows = [['data', 'tipo', 'descricao', 'minutos', 'kcal_ativas', 'kcal_totais', 'peso_kg']]; const L = []; Object.values(S.ses).forEach(s => { const k = sesKcal(s); if (k && k.min > 0) L.push([s.date, 'musculação', (S.fichas[s.ficha] ? S.fichas[s.ficha].nome + ' · ' : '') + 'Treino ' + s.treino, Math.round(k.min), Math.round(k.net), Math.round(k.gross), k.r.kg]); }); ativList().forEach(b => { const k = atKcal(b); if (k) L.push([b.date, 'atividade', (ATM[atKey(b)] || ATM.outra).n, b.min, Math.round(k.net), Math.round(k.gross), rmrEm(b.date).kg]); }); L.sort((a, b) => a[0] < b[0] ? -1 : 1).forEach(r => rows.push(r)); return rows.map(r => r.map(csvCell).join(',')).join('\n'); }
+function csvMedidas() { const rows = [['data', 'peso_kg', 'gordura_pct']]; medidas().forEach(m => rows.push([m.date, m.kg, m.bf ?? ''])); return rows.map(r => r.map(csvCell).join(',')).join('\n'); }
 
 /* ---------------- service worker e atualização ---------------- */
 let swReg = null;
@@ -597,8 +809,13 @@ async function onClick(ev) {
     case 'more': S.libN += 60; libList(); return;
     case 'newex': newExForm(); return;
     case 'met': S.met = b.dataset.m; evBody(); return;
-    case 'bint': S.bk.int = b.dataset.v; b.parentNode.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); return;
-    case 'bdel': if (!confirm2(b)) return; delete S.bike[b.dataset.id]; await DB.del('bike', b.dataset.id); bikeParts(); return;
+    case 'aint': S.at.int = b.dataset.v; b.parentNode.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); ativEst(); return;
+    case 'adel': if (!confirm2(b)) return; delete S.bike[b.dataset.id]; await DB.del('bike', b.dataset.id); ativParts(); return;
+    case 'medida': medidaForm(); return;
+    case 'perfil': perfilForm(); return;
+    case 'kcalinfo': kcalInfo(); return;
+    case 'mdel': if (!confirm2(b)) return; metaSet('medidas', medidas().filter(m => m.date !== b.dataset.d)); renderAll(); return;
+    case 'esf': { const cur = getCur(); if (b.dataset.v) cur.esf = b.dataset.v; else delete cur.esf; queueSave(cur); progress(); return; }
     // fichas
     case 'factive': S.fid = b.dataset.id; metaSet('active', S.fid); S.tkSet = false; S.tk = autoTreino(); renderAll(); return;
     case 'fedit': startEdit(S.fichas[b.dataset.id]); return;
@@ -624,7 +841,9 @@ async function onClick(ev) {
     case 'bk-exp': doBackup(false); return;
     case 'bk-share': doBackup(true); return;
     case 'csv-s': try { download('meu-treino-series-' + hoje() + '.csv', csvSeries(), 'text/csv'); } catch (e) {} return;
-    case 'csv-b': try { download('meu-treino-pedais-' + hoje() + '.csv', csvBike(), 'text/csv'); } catch (e) {} return;
+    case 'csv-b': try { download('meu-treino-atividades-' + hoje() + '.csv', csvBike(), 'text/csv'); } catch (e) {} return;
+    case 'csv-k': try { download('meu-treino-calorias-' + hoje() + '.csv', csvKcal(), 'text/csv'); } catch (e) {} return;
+    case 'csv-m': try { download('meu-treino-medidas-' + hoje() + '.csv', csvMedidas(), 'text/csv'); } catch (e) {} return;
     case 'install': if (installEvt) { installEvt.prompt(); installEvt = null; } return;
     case 'upd-check': { const m = $('#upd-msg'); if (!swReg) { m.textContent = 'Atualizações funcionam no app instalado.'; return; } m.textContent = 'Procurando…'; try { await swReg.update(); m.textContent = swReg.waiting || swReg.installing ? 'Nova versão encontrada.' : 'Você já está na versão mais recente.'; } catch (e) { m.textContent = 'Sem conexão para procurar agora.'; } return; }
   }
@@ -642,6 +861,8 @@ document.body.addEventListener('change', async ev => {
   if (t.id === 'dt' && t.value) { S.date = t.value; renderTreino(); return; }
   if (t.dataset.f && t.closest('.ex')) { setVal(t.closest('.ex').dataset.u, Number(t.dataset.k), t.dataset.f, t.value); const v = num(t.value); if (v != null) t.value = fmtN(v); return; }
   if (t.id === 'evsel') { S.ev = t.value; evBody(); return; }
+  if (t.id === 'durin') { const cur = getCur(), v = num(t.value); if (v && v > 0) cur.dur = Math.round(v); else delete cur.dur; queueSave(cur); progress(); return; }
+  if (t.closest && t.closest('#aform')) { if (t.id === 'a-tipo') S.at.k = t.value; ativEst(); return; }
   if (t.id === 'leq') { S.libEq = t.value; S.libN = 40; libList(); return; }
   if (t.id === 'opt-wake') { metaSet('wake', t.checked); wake(); return; }
   if (t.id === 'bk-file' && t.files[0]) { restore(t.files[0]); return; }
@@ -650,6 +871,7 @@ document.body.addEventListener('change', async ev => {
 document.body.addEventListener('input', ev => {
   const t = ev.target;
   if (t.id === 'lq') { S.libQ = t.value; S.libN = 40; libList(); return; }
+  if (t.closest && t.closest('#aform')) { ativEst(); return; }
   if (S.edit && (t.dataset.ef || t.dataset.et || t.dataset.ei) && t.type !== 'checkbox' && t.tagName !== 'SELECT') editField(t);
 });
 function editField(t) {
@@ -661,7 +883,9 @@ function editField(t) {
 }
 document.body.addEventListener('submit', async ev => {
   ev.preventDefault();
-  if (ev.target.id === 'bform') saveBike();
+  if (ev.target.id === 'aform') saveAtiv();
+  if (ev.target.id === 'pform') savePerfil();
+  if (ev.target.id === 'mform') saveMedida();
   if (ev.target.id === 'nxf') {
     const n = $('#nx-n').value.trim(); if (!n) return;
     const c = { id: 'c-' + slug(n) + '-' + uid().slice(0, 4), n, g: $('#nx-g').value, eq: $('#nx-eq').value, tp: 'isolado', reg: $('#nx-r').value, custom: 1 };

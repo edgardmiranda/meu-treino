@@ -292,3 +292,18 @@ Gato-camelo|Cat-cow|Mobilidade|Lombar|Peso corporal|i|r||
 Círculos de quadril|Hip circles|Mobilidade|Glúteos|Peso corporal|i|r||mobilidade de quadril
 Mobilidade de tornozelo (joelho na parede)|Knee-to-wall ankle mobilization|Mobilidade|Panturrilha|Peso corporal|i|r||
 Alongamento do flexor do quadril|Half-kneeling hip flexor stretch|Mobilidade|Quadríceps|Peso corporal|i|s||
+## Cardio (registro em minutos; último campo = MET:código do Compêndio 2024)
+Esteira, caminhada moderada|Treadmill walking, 3.0-3.4 mph|Cardio||Esteira|c|m|caminhada|esteira|3.8:17355
+Esteira, caminhada rápida|Treadmill walking, 3.5-3.9 mph|Cardio||Esteira|c|m|caminhada|caminhada acelerada|4.8:17358
+Esteira, caminhada inclinada|Walking uphill, 6-10% grade, moderate to brisk|Cardio||Esteira|c|m|caminhada|esteira inclinada|7.0:17035
+Esteira, trote|Jogging, general, self-selected pace|Cardio||Esteira|c|m||trote;corrida leve|7.5:12020
+Esteira, corrida|Running, 6-6.3 mph|Cardio||Esteira|c|m||corrida|9.3:12050
+Bicicleta ergométrica|Bicycling, stationary, general|Cardio||Bicicleta|c|m||bike;ergométrica|6.8:01200
+Bicicleta de spinning|Bicycling, stationary, RPM/spin bike class|Cardio||Bicicleta|c|m||spinning;bike indoor|9.0:01270
+Elíptico (transport)|Elliptical trainer, moderate effort|Cardio||Máquina|c|m||transport;elíptico|5.0:02048
+Simulador de escada|Stair treadmill ergometer, general|Cardio||Máquina|c|m||escada;stepmill|9.3:02065
+Remo ergômetro|Rowing, stationary ergometer, <100 watts, moderate|Cardio||Máquina|c|m||remo|5.0:02071
+Pular corda|Rope skipping, general|Cardio||Corda|c|m||corda|11.0:02068
+Step aeróbico|Aerobic step, 6-8 inch step|Cardio||Step|c|m||step|7.3:02002
+HIIT (burpees, escalador, saltos)|High intensity interval exercise, vigorous|Cardio||Peso corporal|c|m||tabata;hiit|11.0:02214
+Circuito funcional moderado|Circuit training, moderate effort|Cardio||Outro|c|m||funcional;circuito|5.0:02035

@@ -1,5 +1,5 @@
 /* Service worker: guarda o app no celular para funcionar sem internet. */
-const V = '2026.12.12-1821';
+const V = '2026.12.18-1508';
 const C = 'mt-' + V;
 const CORE = ['./', 'index.html', 'app.css', 'app.js', 'anim.js', 'exercicios.json', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(C).then(c => c.addAll(CORE))); });

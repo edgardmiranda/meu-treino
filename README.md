@@ -1,6 +1,6 @@
 # Meu treino
 
-App de academia que funciona offline no celular: fichas editáveis, registro de séries, cronômetro de descanso, biblioteca de exercícios com bonequinho animado, registro de bicicleta e gráficos de evolução.
+App de academia que funciona offline no celular: fichas editáveis, registro de séries, cronômetro de descanso, biblioteca de exercícios com bonequinho animado, atividades (bike, caminhada, trilha, corrida, natação…), calorias pelo Compêndio de Atividades Físicas 2024, peso e gráficos de evolução.
 
 **Abrir e instalar:** https://edgardmiranda.github.io/meu-treino/
 
